@@ -1501,6 +1501,51 @@ namespace HouseofTutorAPI.Controllers
         //    }
         //}
 
+
+        [HttpGet("course-rate-range/{courseId}")]
+        public async Task<IActionResult> GetCourseRateRange(int courseId)
+        {
+            try
+            {
+                var course = await db.Courses
+                    .Where(c => c.CourseId == courseId)
+                    .Select(c => new
+                    {
+                        course_id = c.CourseId,
+                        course_title = c.CourseTitle,
+                        min_hourly_rate = c.AdminSetMinHourlyRate,
+                        max_hourly_rate = c.AdminSetMaxHourlyRate
+                    })
+                    .FirstOrDefaultAsync();
+
+                if (course == null)
+                {
+                    return NotFound(new
+                    {
+                        message = "Course not found."
+                    });
+                }
+
+                return Ok(new
+                {
+                    message = "Course rate range fetched successfully.",
+                    course_id = course.course_id,
+                    course_title = course.course_title,
+                    min_hourly_rate = course.min_hourly_rate,
+                    max_hourly_rate = course.max_hourly_rate
+                });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new
+                {
+                    message = "An error occurred while fetching course rates.",
+                    error = ex.Message
+                });
+            }
+        }
+
+
         [Authorize]
         [HttpPost("add-courses")]
         public async Task<IActionResult> AddTutorCourses([FromBody] AddTutorCoursesDto dto)
