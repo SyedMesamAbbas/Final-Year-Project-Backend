@@ -3565,7 +3565,9 @@ namespace HouseofTutorAPI.Controllers
                 }
 
                 // STEP 7: Calculate total hours
-                double totalHours = 0;
+
+                // STEP 7: Calculate total hours correctly
+                decimal totalHours = 0;
 
                 foreach (var cls in classes)
                 {
@@ -3577,21 +3579,61 @@ namespace HouseofTutorAPI.Controllers
                     if (parts.Length != 2)
                         continue;
 
-                    if (DateTime.TryParse(
-                        parts[0].Trim(),
-                        out DateTime start) &&
+                    string startText = parts[0].Trim();
+                    string endText = parts[1].Trim();
 
-                        DateTime.TryParse(
-                            parts[1].Trim(),
-                            out DateTime end))
+                    // Detect AM/PM from ending time
+                    bool endHasPM = endText.EndsWith(
+                        "pm", StringComparison.OrdinalIgnoreCase);
+
+                    bool endHasAM = endText.EndsWith(
+                        "am", StringComparison.OrdinalIgnoreCase);
+
+                    bool startHasAMPM =
+                        startText.EndsWith("am", StringComparison.OrdinalIgnoreCase) ||
+                        startText.EndsWith("pm", StringComparison.OrdinalIgnoreCase);
+
+                    // If starting time has no AM/PM,
+                    // inherit it from ending time.
+                    if (!startHasAMPM)
                     {
-                        totalHours +=
-                            (end - start).TotalHours;
+                        if (endHasPM)
+                            startText += " PM";
+                        else if (endHasAM)
+                            startText += " AM";
+                    }
+
+                    if (TimeOnly.TryParse(startText, out TimeOnly start) &&
+                        TimeOnly.TryParse(endText, out TimeOnly end))
+                    {
+                        decimal classHours =
+                            (decimal)(end - start).TotalHours;
+
+                        // Handle ranges such as 11:00-1:00 pm.
+                        if (classHours <= 0 && !startHasAMPM && endHasPM)
+                        {
+                            string alternativeStart =
+                                parts[0].Trim() + " AM";
+
+                            if (TimeOnly.TryParse(
+                                alternativeStart, out TimeOnly morningStart))
+                            {
+                                classHours =
+                                    (decimal)(end - morningStart).TotalHours;
+                            }
+                        }
+
+                        // Handle overnight classes.
+                        if (classHours < 0)
+                            classHours += 24;
+
+                        totalHours += classHours;
                     }
                 }
 
-                decimal totalFee =
-                    (decimal)totalHours * rate.HourlyRate;
+                // Calculate total fee
+                decimal totalFee = totalHours * rate.HourlyRate;
+
 
                 // STEP 8: Save tutor course completion
                 tutorCourse.IsCompleted = true;
