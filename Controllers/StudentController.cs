@@ -164,70 +164,206 @@ namespace HouseofTutorAPI.Controllers
             });
         }
 
-        //Shown in StudentHome Slots
+        ////Shown in StudentHome Slots
+        //[Authorize]
+        //[HttpGet("get-student-schedules")]
+        //public async Task<IActionResult> GetStudentSchedules()
+        //{
+        //    try
+        //    {
+        //        // =========================================
+        //        // GET USER
+        //        // =========================================
+        //        var userIdClaim =
+        //            User.FindFirst(ClaimTypes.NameIdentifier);
+
+        //        if (userIdClaim == null)
+        //        {
+        //            return Unauthorized(new
+        //            {
+        //                message = "Invalid token"
+        //            });
+        //        }
+
+        //        int userId = int.Parse(userIdClaim.Value);
+
+        //        // =========================================
+        //        // FIND STUDENT
+        //        // =========================================
+        //        var student = await db.Students
+        //            .FirstOrDefaultAsync(s =>
+        //                s.UserId == userId);
+
+        //        if (student == null)
+        //        {
+        //            return NotFound(new
+        //            {
+        //                message = "Student not found"
+        //            });
+        //        }
+
+        //        // =========================================
+        //        // GET SCHEDULES
+        //        // =========================================
+        //        var schedules = await db.StudentSchedules
+        //            .Where(s =>
+        //                s.StudentId == student.StudentId)
+        //            .Select(s => new
+        //            {
+        //                id = s.ScheduleId,
+
+        //                day = s.Day,
+
+        //                time = s.Time,
+
+        //                startDate = s.StartDate,
+
+        //                endDate = s.EndDate,
+
+        //                type = s.Type
+        //            })
+        //            .ToListAsync();
+
+        //        // =========================================
+        //        // RETURN
+        //        // =========================================
+        //        return Ok(schedules);
+        //    }
+        //    catch (Exception ex)
+        //    {
+        //        return StatusCode(500, new
+        //        {
+        //            message = ex.Message
+        //        });
+        //    }
+        //}
+
         [Authorize]
         [HttpGet("get-student-schedules")]
         public async Task<IActionResult> GetStudentSchedules()
         {
             try
             {
-                // =========================================
-                // GET USER
-                // =========================================
-                var userIdClaim =
-                    User.FindFirst(ClaimTypes.NameIdentifier);
+                var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier);
 
                 if (userIdClaim == null)
                 {
-                    return Unauthorized(new
-                    {
-                        message = "Invalid token"
-                    });
+                    return Unauthorized(new { message = "Invalid token" });
                 }
 
                 int userId = int.Parse(userIdClaim.Value);
 
-                // =========================================
-                // FIND STUDENT
-                // =========================================
                 var student = await db.Students
-                    .FirstOrDefaultAsync(s =>
-                        s.UserId == userId);
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(s => s.UserId == userId);
 
                 if (student == null)
                 {
-                    return NotFound(new
-                    {
-                        message = "Student not found"
-                    });
+                    return NotFound(new { message = "Student not found" });
                 }
 
-                // =========================================
-                // GET SCHEDULES
-                // =========================================
                 var schedules = await db.StudentSchedules
-                    .Where(s =>
-                        s.StudentId == student.StudentId)
-                    .Select(s => new
-                    {
-                        id = s.ScheduleId,
-
-                        day = s.Day,
-
-                        time = s.Time,
-
-                        startDate = s.StartDate,
-
-                        endDate = s.EndDate,
-
-                        type = s.Type
-                    })
+                    .AsNoTracking()
+                    .Where(s => s.StudentId == student.StudentId)
                     .ToListAsync();
 
-                // =========================================
-                // RETURN
-                // =========================================
-                return Ok(schedules);
+                var requests = await db.Requests
+                    .AsNoTracking()
+                    .Where(r =>
+                        r.StudentId == student.StudentId &&
+                        r.Status == "Accepted")
+                    .ToListAsync();
+
+                // Normalize day names: Monday = Mon, Tuesday = Tue, etc.
+                static string NormalizeDay(string day)
+                {
+                    if (string.IsNullOrWhiteSpace(day))
+                        return "";
+
+                    string value = day.Trim().ToLower();
+
+                    if (value.StartsWith("mon")) return "mon";
+                    if (value.StartsWith("tue")) return "tue";
+                    if (value.StartsWith("wed")) return "wed";
+                    if (value.StartsWith("thu")) return "thu";
+                    if (value.StartsWith("fri")) return "fri";
+                    if (value.StartsWith("sat")) return "sat";
+                    if (value.StartsWith("sun")) return "sun";
+
+                    return value;
+                }
+
+                static string NormalizeTime(string raw)
+                {
+                    if (string.IsNullOrWhiteSpace(raw))
+                        return "";
+
+                    string value = raw.Trim();
+
+                    // Remove a day prefix if present, e.g. Fri, 10:00-11:00 am
+                    int commaIndex = value.IndexOf(", ");
+
+                    if (commaIndex >= 0)
+                        value = value.Substring(commaIndex + 2).Trim();
+
+                    return System.Text.RegularExpressions.Regex
+                        .Replace(value.ToLower(), @"\s+", "")
+                        .Replace("–", "-")
+                        .Replace("—", "-");
+                }
+
+                var result = schedules.Select(schedule =>
+                {
+                    string scheduleDay = NormalizeDay(schedule.Day);
+                    string scheduleTime = NormalizeTime(schedule.Time);
+
+                    var classRequest = requests.FirstOrDefault(r =>
+                        NormalizeDay(r.Day) == scheduleDay &&
+                        NormalizeTime(r.Time) == scheduleTime
+                    );
+
+                    string slotStatus = "green";
+
+                    if (classRequest != null)
+                    {
+                        string requestType =
+                            (classRequest.RequestType ?? "").Trim();
+
+                        if (
+                            requestType.Equals(
+                                "Reschedule",
+                                StringComparison.OrdinalIgnoreCase
+                            ) ||
+                            requestType.Equals(
+                                "Preschedule",
+                                StringComparison.OrdinalIgnoreCase
+                            )
+                        )
+                        {
+                            slotStatus = "yellow";
+                        }
+                        else
+                        {
+                            slotStatus = "red";
+                        }
+                    }
+
+                    return new
+                    {
+                        id = schedule.ScheduleId,
+                        day = schedule.Day,
+                        time = schedule.Time,
+                        startDate = schedule.StartDate,
+                        endDate = schedule.EndDate,
+                        type = schedule.Type,
+
+                        slot_status = slotStatus,
+                        request_type = classRequest?.RequestType,
+                        request_id = classRequest?.RequestId
+                    };
+                }).ToList();
+
+                return Ok(result);
             }
             catch (Exception ex)
             {
@@ -3196,179 +3332,823 @@ namespace HouseofTutorAPI.Controllers
             }
         }
 
-        //Tutor available slots 
-        [HttpGet("available-slots/{requestId}")]
-        public async Task<IActionResult> GetAvailableRescheduleSlots(int requestId)
+        // ============================================================
+        // 1. GET ALL AVAILABLE SLOTS FOR RE-SCHEDULE / PRE-SCHEDULE
+        // ============================================================
+
+        [HttpGet("available-slots/{requestId}/{requestType}")]
+        public async Task<IActionResult> GetAvailableRescheduleSlots(int requestId,string requestType)
         {
-            var request = await db.Requests
-                .FirstOrDefaultAsync(x => x.RequestId == requestId);
-
-            if (request == null)
-                return NotFound("Request not found");
-
-            // =====================================================
-            // GET TUTOR SCHEDULES
-            // =====================================================
-
-            var tutorSchedules = await db.Schedules
-                .Where(x => x.TutorId == request.TutorId)
-                .ToListAsync();
-
-            // =====================================================
-            // GET ACCEPTED CLASSES OF TUTOR
-            // =====================================================
-
-            var bookedRequests = await db.Requests
-                .Where(x =>
-                    x.TutorId == request.TutorId &&
-                    x.Status == "Accepted")
-                .ToListAsync();
-
-            List<AvailableSlotDto> availableSlots = new();
-
-            foreach (var slot in tutorSchedules)
+            try
             {
-                bool alreadyAdded = availableSlots.Any(x =>
-                    x.Day.Trim().ToLower() ==
-                    slot.Day.Trim().ToLower()
-                    &&
-                    x.Time.Replace(" ", "").ToLower() ==
-                    slot.Time.Replace(" ", "").ToLower());
+                // ==========================================
+                // STEP 1: GET ORIGINAL REQUEST
+                // ==========================================
 
-                if (alreadyAdded)
-                    continue;
+                var request = await db.Requests
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(x => x.RequestId == requestId);
 
-                availableSlots.Add(new AvailableSlotDto
+                if (request == null)
                 {
-                    Day = slot.Day,
-                    Time = slot.Time,
-                    ClassDate = DateTime.Today
+                    return NotFound(new
+                    {
+                        message = "Original class not found."
+                    });
+                }
+
+                if (!request.ClassDate.HasValue)
+                {
+                    return BadRequest(new
+                    {
+                        message = "Original class date is missing."
+                    });
+                }
+
+                // ==========================================
+                // STEP 2: VALIDATE REQUEST TYPE
+                // ==========================================
+
+                if (string.IsNullOrWhiteSpace(requestType))
+                {
+                    return BadRequest(new
+                    {
+                        message = "Request type is required."
+                    });
+                }
+
+                requestType = requestType.Trim();
+
+                bool isReschedule = requestType.Equals(
+                    "Reschedule",
+                    StringComparison.OrdinalIgnoreCase);
+
+                bool isPreschedule = requestType.Equals(
+                    "Preschedule",
+                    StringComparison.OrdinalIgnoreCase);
+
+                if (!isReschedule && !isPreschedule)
+                {
+                    return BadRequest(new
+                    {
+                        message = "Request type must be Reschedule or Preschedule."
+                    });
+                }
+
+                // ==========================================
+                // STEP 3: GET ORIGINAL DATE AND DAY
+                // ==========================================
+
+                DateOnly originalDate = request.ClassDate.Value;
+
+                DateOnly today = DateOnly.FromDateTime(DateTime.Today);
+
+                string originalDay = NormalizeDay(
+                    originalDate.DayOfWeek.ToString());
+
+                // ==========================================
+                // STEP 4: GET TUTOR SCHEDULES
+                // ==========================================
+
+                var tutorSchedules = await db.Schedules
+                    .AsNoTracking()
+                    .Where(x => x.TutorId == request.TutorId)
+                    .ToListAsync();
+
+                // ==========================================
+                // STEP 5: GET STUDENT SCHEDULES
+                // ==========================================
+
+                var studentSchedules = await db.StudentSchedules
+                    .AsNoTracking()
+                    .Where(x => x.StudentId == request.StudentId)
+                    .ToListAsync();
+
+                if (!tutorSchedules.Any() || !studentSchedules.Any())
+                {
+                    return Ok(new
+                    {
+                        requestId,
+                        requestType,
+                        originalClassDate = originalDate,
+                        originalDay,
+                        totalAvailableSlots = 0,
+                        availableSlots = new List<AvailableSlotDto>()
+                    });
+                }
+
+                // ==========================================
+                // STEP 6: GET ACCEPTED CLASSES
+                // EXCLUDE ORIGINAL REQUEST
+                // ==========================================
+
+                var bookedRequests = await db.Requests
+                    .AsNoTracking()
+                    .Where(x =>
+                        x.Status == "Accepted" &&
+                        x.RequestId != request.RequestId &&
+                        (
+                            x.TutorId == request.TutorId ||
+                            x.StudentId == request.StudentId
+                        ))
+                    .ToListAsync();
+
+                // ==========================================
+                // STEP 7: FIND COMMON WEEKDAY AND TIME SLOTS
+                // ==========================================
+
+                var matchingSlots = new List<(string Day, string Time)>();
+
+                foreach (var tutorSlot in tutorSchedules)
+                {
+                    string tutorDay = NormalizeDay(tutorSlot.Day);
+
+                    // Only original class weekday
+                    if (tutorDay != originalDay)
+                        continue;
+
+                    string tutorTime = NormalizeTime(tutorSlot.Time);
+
+                    // Check student has same weekday and time
+                    bool studentHasSameSlot = studentSchedules.Any(s =>
+                        NormalizeDay(s.Day) == originalDay &&
+                        NormalizeTime(s.Time) == tutorTime
+                    );
+
+                    if (!studentHasSameSlot)
+                        continue;
+
+                    // Prevent duplicate slots
+                    bool alreadyAdded = matchingSlots.Any(s =>
+                        NormalizeTime(s.Time) == tutorTime
+                    );
+
+                    if (alreadyAdded)
+                        continue;
+
+                    matchingSlots.Add((
+                        originalDay,
+                        tutorSlot.Time
+                    ));
+                }
+
+                if (!matchingSlots.Any())
+                {
+                    return Ok(new
+                    {
+                        requestId,
+                        requestType,
+                        originalClassDate = originalDate,
+                        originalDay,
+                        totalAvailableSlots = 0,
+                        availableSlots = new List<AvailableSlotDto>()
+                    });
+                }
+
+                // ==========================================
+                // STEP 8: GENERATE CANDIDATE DATES
+                // ==========================================
+
+                List<DateOnly> candidateDates = new();
+
+                if (isReschedule)
+                {
+                    // ======================================
+                    // RE-SCHEDULE
+                    // NEXT 4 OCCURRENCES OF SAME WEEKDAY
+                    // ======================================
+
+                    DateOnly anchorDate =
+                        originalDate > today ? originalDate : today;
+
+                    DateOnly currentDate = anchorDate;
+
+                    DateOnly lastDate = today.AddDays(90);
+
+                    while (candidateDates.Count < 4)
+                    {
+                        currentDate = currentDate.AddDays(1);
+
+                        if (currentDate > lastDate)
+                            break;
+
+                        if (NormalizeDay(currentDate.DayOfWeek.ToString())
+                            == originalDay)
+                        {
+                            candidateDates.Add(currentDate);
+                        }
+                    }
+                }
+                else
+                {
+                    // ======================================
+                    // PRE-SCHEDULE
+                    // PREVIOUS 3 OCCURRENCES OF SAME WEEKDAY
+                    // ======================================
+
+                    DateOnly currentDate = originalDate;
+
+                    while (candidateDates.Count < 3)
+                    {
+                        currentDate = currentDate.AddDays(-7);
+
+                        // Do not allow dates before today
+                        if (currentDate < today)
+                            break;
+
+                        candidateDates.Add(currentDate);
+                    }
+                }
+
+                // ==========================================
+                // STEP 9: CHECK AVAILABLE SLOTS
+                // ==========================================
+
+                List<AvailableSlotDto> availableSlots = new();
+
+                foreach (var date in candidateDates)
+                {
+                    foreach (var slot in matchingSlots)
+                    {
+                        string selectedTime = NormalizeTime(slot.Time);
+
+                        // ----------------------------------
+                        // CHECK TUTOR AVAILABILITY
+                        // ----------------------------------
+
+                        bool tutorAvailable = tutorSchedules.Any(t =>
+                            NormalizeDay(t.Day) == originalDay &&
+                            NormalizeTime(t.Time) == selectedTime
+                        );
+
+                        if (!tutorAvailable)
+                            continue;
+
+                        // ----------------------------------
+                        // CHECK STUDENT AVAILABILITY
+                        // ----------------------------------
+
+                        bool studentAvailable = studentSchedules.Any(s =>
+                            NormalizeDay(s.Day) == originalDay &&
+                            NormalizeTime(s.Time) == selectedTime
+                        );
+
+                        if (!studentAvailable)
+                            continue;
+
+                        // ----------------------------------
+                        // CHECK ACCEPTED CLASS CONFLICTS
+                        // ----------------------------------
+
+                        bool isBooked = bookedRequests.Any(x =>
+                            x.ClassDate == date &&
+                            NormalizeTime(x.Time) == selectedTime
+                        );
+
+                        if (isBooked)
+                            continue;
+
+                        // ----------------------------------
+                        // PREVENT DUPLICATES
+                        // ----------------------------------
+
+                        bool alreadyAdded = availableSlots.Any(x =>
+                            DateOnly.FromDateTime(x.ClassDate) == date &&
+                            NormalizeTime(x.Time) == selectedTime
+                        );
+
+                        if (alreadyAdded)
+                            continue;
+
+                        // ----------------------------------
+                        // ADD AVAILABLE SLOT
+                        // ----------------------------------
+
+                        availableSlots.Add(new AvailableSlotDto
+                        {
+                            Day = date.DayOfWeek.ToString(),
+
+                            Time = slot.Time,
+
+                            ClassDate = date.ToDateTime(TimeOnly.MinValue)
+                        });
+                    }
+                }
+
+                // ==========================================
+                // STEP 10: SORT AVAILABLE SLOTS
+                // ==========================================
+
+                var sortedSlots = availableSlots
+                    .OrderBy(x => x.ClassDate)
+                    .ThenBy(x => x.Time)
+                    .ToList();
+
+                // ==========================================
+                // STEP 11: RETURN RESPONSE
+                // ==========================================
+
+                return Ok(new
+                {
+                    requestId = request.RequestId,
+
+                    requestType = requestType,
+
+                    originalClassDate = originalDate,
+
+                    originalDay = originalDay,
+
+                    totalAvailableSlots = sortedSlots.Count,
+
+                    availableSlots = sortedSlots
                 });
             }
-
-            return Ok(availableSlots);
+            catch (Exception ex)
+            {
+                return StatusCode(500, new
+                {
+                    message = "Error getting available slots.",
+                    error = ex.Message
+                });
+            }
         }
 
-        //Request for Re-Schedule to tutors
+        // ============================================================
+        // 2. CREATE RE-SCHEDULE REQUEST (STUDENT)
+        // ============================================================
+
         [HttpPost("create-reschedule")]
-        public async Task<IActionResult> CreateReschedule(RescheduleRequestDto dto)
+        public async Task<IActionResult> CreateReschedule([FromBody] RescheduleRequestDto dto)
         {
-            var oldRequest = await db.Requests
-                .FirstOrDefaultAsync(x => x.RequestId == dto.ParentRequestId);
-
-            if (oldRequest == null)
-                return NotFound("Original class not found");
-
-            // Check accepted class conflict
-
-            bool slotBusy = await db.Requests.AnyAsync(x =>
-                x.Status == "Accepted"
-                && x.ClassDate == DateOnly.FromDateTime(dto.NewClassDate)
-                && x.Time == dto.Time
-                && (
-                    x.TutorId == oldRequest.TutorId
-                    || x.StudentId == oldRequest.StudentId
-                ));
-
-            if (slotBusy)
-                return BadRequest("Slot already booked");
-
-            // Prevent duplicate pending request
-
-            bool pendingExists = await db.Requests.AnyAsync(x =>
-                x.ParentRequestId == dto.ParentRequestId
-                && x.RequestType == "Reschedule"
-                && x.Status == "Pending");
-
-            if (pendingExists)
-                return BadRequest("Reschedule request already pending");
-
-            var newRequest = new Request
+            try
             {
-                StudentId = oldRequest.StudentId,
-                TutorId = oldRequest.TutorId,
-                CourseId = oldRequest.CourseId,
+                // ==========================================
+                // STEP 1: GET ORIGINAL REQUEST
+                // ==========================================
 
-                Day = dto.Day,
-                Time = dto.Time,
+                var oldRequest = await db.Requests
+                    .FirstOrDefaultAsync(x =>
+                        x.RequestId == dto.ParentRequestId);
 
-                ClassDate = DateOnly.FromDateTime(dto.NewClassDate),
+                if (oldRequest == null)
+                    return NotFound("Original class not found.");
 
-                Status = "RequestedByStudent",
-                RequestType = "Reschedule",
+                if (!oldRequest.ClassDate.HasValue)
+                    return BadRequest("Original class date is missing.");
 
-                ParentRequestId = oldRequest.RequestId,
+                if (string.IsNullOrWhiteSpace(dto.Time) ||
+                    string.IsNullOrWhiteSpace(dto.Day))
+                {
+                    return BadRequest("Day and time are required.");
+                }
 
-                RequestDate = DateTime.Now
-            };
+                // ==========================================
+                // STEP 2: GET ORIGINAL AND SELECTED DATE
+                // ==========================================
 
-            db.Requests.Add(newRequest);
+                DateOnly originalDate = oldRequest.ClassDate.Value;
 
-            await db.SaveChangesAsync();
+                DateOnly newDate =
+                    DateOnly.FromDateTime(dto.NewClassDate);
 
-            return Ok(new
+                DateOnly today =
+                    DateOnly.FromDateTime(DateTime.Today);
+
+                string expectedDay =
+                    NormalizeDay(originalDate.DayOfWeek.ToString());
+
+                string selectedDay = NormalizeDay(dto.Day);
+
+                string selectedTime = NormalizeTime(dto.Time);
+
+                // ==========================================
+                // STEP 3: VALIDATE RESCHEDULE DATE
+                // ==========================================
+
+                if (newDate <= today || newDate <= originalDate)
+                {
+                    return BadRequest(
+                        "Rescheduled date must be after today and the original class date.");
+                }
+
+                if (NormalizeDay(newDate.DayOfWeek.ToString()) != expectedDay)
+                {
+                    return BadRequest(
+                        "Selected date must have the same weekday as the original class.");
+                }
+
+                if (selectedDay != expectedDay)
+                {
+                    return BadRequest(
+                        "Selected day does not match the original class weekday.");
+                }
+
+                // ==========================================
+                // STEP 4: GET TUTOR SCHEDULES
+                // ==========================================
+
+                var tutorSchedules = await db.Schedules
+                    .AsNoTracking()
+                    .Where(x => x.TutorId == oldRequest.TutorId)
+                    .ToListAsync();
+
+                // ==========================================
+                // STEP 5: GET STUDENT SCHEDULES
+                // ==========================================
+
+                var studentSchedules = await db.StudentSchedules
+                    .AsNoTracking()
+                    .Where(x => x.StudentId == oldRequest.StudentId)
+                    .ToListAsync();
+
+                // ==========================================
+                // STEP 6: CHECK TUTOR AVAILABILITY
+                // ==========================================
+
+                bool tutorAvailable = tutorSchedules.Any(x =>
+                    NormalizeDay(x.Day) == selectedDay &&
+                    NormalizeTime(x.Time) == selectedTime
+                );
+
+                // ==========================================
+                // STEP 7: CHECK STUDENT AVAILABILITY
+                // ==========================================
+
+                bool studentAvailable = studentSchedules.Any(x =>
+                    NormalizeDay(x.Day) == selectedDay &&
+                    NormalizeTime(x.Time) == selectedTime
+                );
+
+                if (!tutorAvailable || !studentAvailable)
+                {
+                    return BadRequest(
+                        "Selected slot is not available for both tutor and student.");
+                }
+
+                // ==========================================
+                // STEP 8: CHECK ACCEPTED CLASS CONFLICT
+                // ==========================================
+
+                var bookedRequests = await db.Requests
+                    .AsNoTracking()
+                    .Where(x =>
+                        x.Status == "Accepted" &&
+                        x.RequestId != oldRequest.RequestId &&
+                        x.ClassDate == newDate &&
+                        (
+                            x.TutorId == oldRequest.TutorId ||
+                            x.StudentId == oldRequest.StudentId
+                        ))
+                    .ToListAsync();
+
+                bool slotBusy = bookedRequests.Any(x =>
+                    NormalizeTime(x.Time) == selectedTime
+                );
+
+                if (slotBusy)
+                {
+                    return BadRequest(
+                        "Selected slot is already booked.");
+                }
+
+                // ==========================================
+                // STEP 9: CHECK DUPLICATE PENDING REQUEST
+                // ==========================================
+
+                bool pendingExists = await db.Requests.AnyAsync(x =>
+                    x.ParentRequestId == dto.ParentRequestId &&
+                    x.RequestType == "Reschedule" &&
+                    (
+                        x.Status == "Pending" ||
+                        x.Status == "RequestedByStudent"
+                    ));
+
+                if (pendingExists)
+                {
+                    return BadRequest(
+                        "A reschedule request is already pending.");
+                }
+
+                // ==========================================
+                // STEP 10: CREATE NEW REQUEST
+                // ==========================================
+
+                var newRequest = new Request
+                {
+                    StudentId = oldRequest.StudentId,
+
+                    TutorId = oldRequest.TutorId,
+
+                    CourseId = oldRequest.CourseId,
+
+                    Day = originalDate.DayOfWeek.ToString(),
+
+                    Time = dto.Time,
+
+                    ClassDate = newDate,
+
+                    OriginalClassDate = originalDate,
+
+                    Status = "RequestedByStudent",
+
+                    RequestType = "Reschedule",
+
+                    ParentRequestId = oldRequest.RequestId,
+
+                    RequestDate = DateTime.Now,
+
+                    // COPY ORIGINAL REQUEST DETAILS
+
+                    LearningMode = oldRequest.LearningMode,
+
+                    LearningDuration = oldRequest.LearningDuration,
+
+                    LearningDurationUnit = oldRequest.LearningDurationUnit,
+
+                    RequestGroupId = oldRequest.RequestGroupId,
+
+                    TutorSequence = oldRequest.TutorSequence,
+
+                    StudyGroupId = oldRequest.StudyGroupId
+                };
+
+                db.Requests.Add(newRequest);
+
+                await db.SaveChangesAsync();
+
+                // ==========================================
+                // STEP 11: RESPONSE
+                // ==========================================
+
+                return Ok(new
+                {
+                    message = "Reschedule request sent successfully.",
+
+                    requestId = newRequest.RequestId,
+
+                    parentRequestId = oldRequest.RequestId,
+
+                    originalClassDate = originalDate,
+
+                    newClassDate = newDate,
+
+                    day = newRequest.Day,
+
+                    time = newRequest.Time,
+
+                    status = newRequest.Status
+                });
+            }
+            catch (Exception ex)
             {
-                message = "Reschedule request sent successfully"
-            });
+                return StatusCode(500, new
+                {
+                    message = "Error creating reschedule request.",
+                    error = ex.Message
+                });
+            }
         }
 
-        //Request for Pre-Schedule to tutor 
+        // ============================================================
+        // 3. CREATE PRE-SCHEDULE REQUEST (STUDENT)
+        // ============================================================
+
         [HttpPost("create-preschedule")]
-        public async Task<IActionResult> CreatePreschedule(RescheduleRequestDto dto)
+        public async Task<IActionResult> CreatePreschedule([FromBody] RescheduleRequestDto dto)
         {
-            var oldRequest = await db.Requests
-                .FirstOrDefaultAsync(x => x.RequestId == dto.ParentRequestId);
-
-            if (oldRequest == null)
-                return NotFound("Original class not found");
-
-            bool slotBusy = await db.Requests.AnyAsync(x =>
-                x.Status == "Accepted"
-                && x.ClassDate == DateOnly.FromDateTime(dto.NewClassDate)
-                && x.Time == dto.Time
-                && (
-                    x.TutorId == oldRequest.TutorId
-                    || x.StudentId == oldRequest.StudentId
-                ));
-
-            if (slotBusy)
-                return BadRequest("Slot already booked");
-
-            bool pendingExists = await db.Requests.AnyAsync(x =>
-                x.ParentRequestId == dto.ParentRequestId
-                && x.RequestType == "Preschedule"
-                && x.Status == "Pending");
-
-            if (pendingExists)
-                return BadRequest("Preschedule request already pending");
-
-            var request = new Request
+            try
             {
-                StudentId = oldRequest.StudentId,
-                TutorId = oldRequest.TutorId,
-                CourseId = oldRequest.CourseId,
+                // ==========================================
+                // STEP 1: GET ORIGINAL REQUEST
+                // ==========================================
 
-                Day = dto.Day,
-                Time = dto.Time,
+                var oldRequest = await db.Requests
+                    .FirstOrDefaultAsync(x =>
+                        x.RequestId == dto.ParentRequestId);
 
-                ClassDate = DateOnly.FromDateTime(dto.NewClassDate),
+                if (oldRequest == null)
+                    return NotFound("Original class not found.");
 
-                Status = "RequestedByStudent",
-                RequestType = "Preschedule",
+                if (!oldRequest.ClassDate.HasValue)
+                    return BadRequest("Original class date is missing.");
 
-                ParentRequestId = oldRequest.RequestId,
+                if (string.IsNullOrWhiteSpace(dto.Time) ||
+                    string.IsNullOrWhiteSpace(dto.Day))
+                {
+                    return BadRequest("Day and time are required.");
+                }
 
-                RequestDate = DateTime.Now
-            };
+                // ==========================================
+                // STEP 2: GET ORIGINAL AND SELECTED DATE
+                // ==========================================
 
-            db.Requests.Add(request);
+                DateOnly originalDate = oldRequest.ClassDate.Value;
 
-            await db.SaveChangesAsync();
+                DateOnly newDate =
+                    DateOnly.FromDateTime(dto.NewClassDate);
 
-            return Ok(new
+                DateOnly today =
+                    DateOnly.FromDateTime(DateTime.Today);
+
+                string expectedDay =
+                    NormalizeDay(originalDate.DayOfWeek.ToString());
+
+                string selectedDay = NormalizeDay(dto.Day);
+
+                string selectedTime = NormalizeTime(dto.Time);
+
+                // ==========================================
+                // STEP 3: VALIDATE PRESCHEDULE DATE
+                // ==========================================
+
+                if (newDate < today)
+                {
+                    return BadRequest(
+                        "You cannot select a date in the past.");
+                }
+
+                if (newDate >= originalDate)
+                {
+                    return BadRequest(
+                        "Pre-scheduled date must be before the original class date.");
+                }
+
+                if (NormalizeDay(newDate.DayOfWeek.ToString()) != expectedDay)
+                {
+                    return BadRequest(
+                        "Selected date must have the same weekday as the original class.");
+                }
+
+                if (selectedDay != expectedDay)
+                {
+                    return BadRequest(
+                        "Selected day does not match the original class weekday.");
+                }
+
+                // ==========================================
+                // STEP 4: GET TUTOR SCHEDULES
+                // ==========================================
+
+                var tutorSchedules = await db.Schedules
+                    .AsNoTracking()
+                    .Where(x => x.TutorId == oldRequest.TutorId)
+                    .ToListAsync();
+
+                // ==========================================
+                // STEP 5: GET STUDENT SCHEDULES
+                // ==========================================
+
+                var studentSchedules = await db.StudentSchedules
+                    .AsNoTracking()
+                    .Where(x => x.StudentId == oldRequest.StudentId)
+                    .ToListAsync();
+
+                // ==========================================
+                // STEP 6: CHECK TUTOR AVAILABILITY
+                // ==========================================
+
+                bool tutorAvailable = tutorSchedules.Any(x =>
+                    NormalizeDay(x.Day) == selectedDay &&
+                    NormalizeTime(x.Time) == selectedTime
+                );
+
+                // ==========================================
+                // STEP 7: CHECK STUDENT AVAILABILITY
+                // ==========================================
+
+                bool studentAvailable = studentSchedules.Any(x =>
+                    NormalizeDay(x.Day) == selectedDay &&
+                    NormalizeTime(x.Time) == selectedTime
+                );
+
+                if (!tutorAvailable || !studentAvailable)
+                {
+                    return BadRequest(
+                        "Selected slot is not available for both tutor and student.");
+                }
+
+                // ==========================================
+                // STEP 8: CHECK ACCEPTED CLASS CONFLICT
+                // ==========================================
+
+                var bookedRequests = await db.Requests
+                    .AsNoTracking()
+                    .Where(x =>
+                        x.Status == "Accepted" &&
+                        x.RequestId != oldRequest.RequestId &&
+                        x.ClassDate == newDate &&
+                        (
+                            x.TutorId == oldRequest.TutorId ||
+                            x.StudentId == oldRequest.StudentId
+                        ))
+                    .ToListAsync();
+
+                bool slotBusy = bookedRequests.Any(x =>
+                    NormalizeTime(x.Time) == selectedTime
+                );
+
+                if (slotBusy)
+                {
+                    return BadRequest(
+                        "Selected slot is already booked.");
+                }
+
+                // ==========================================
+                // STEP 9: CHECK DUPLICATE PENDING REQUEST
+                // ==========================================
+
+                bool pendingExists = await db.Requests.AnyAsync(x =>
+                    x.ParentRequestId == dto.ParentRequestId &&
+                    x.RequestType == "Preschedule" &&
+                    (
+                        x.Status == "Pending" ||
+                        x.Status == "RequestedByStudent"
+                    ));
+
+                if (pendingExists)
+                {
+                    return BadRequest(
+                        "A preschedule request is already pending.");
+                }
+
+                // ==========================================
+                // STEP 10: CREATE NEW REQUEST
+                // ==========================================
+
+                var newRequest = new Request
+                {
+                    StudentId = oldRequest.StudentId,
+
+                    TutorId = oldRequest.TutorId,
+
+                    CourseId = oldRequest.CourseId,
+
+                    Day = originalDate.DayOfWeek.ToString(),
+
+                    Time = dto.Time,
+
+                    ClassDate = newDate,
+
+                    OriginalClassDate = originalDate,
+
+                    Status = "RequestedByStudent",
+
+                    RequestType = "Preschedule",
+
+                    ParentRequestId = oldRequest.RequestId,
+
+                    RequestDate = DateTime.Now,
+
+                    // COPY ORIGINAL REQUEST DETAILS
+
+                    LearningMode = oldRequest.LearningMode,
+
+                    LearningDuration = oldRequest.LearningDuration,
+
+                    LearningDurationUnit = oldRequest.LearningDurationUnit,
+
+                    RequestGroupId = oldRequest.RequestGroupId,
+
+                    TutorSequence = oldRequest.TutorSequence,
+
+                    StudyGroupId = oldRequest.StudyGroupId
+                };
+
+                db.Requests.Add(newRequest);
+
+                await db.SaveChangesAsync();
+
+                // ==========================================
+                // STEP 11: RESPONSE
+                // ==========================================
+
+                return Ok(new
+                {
+                    message = "Preschedule request sent successfully.",
+
+                    requestId = newRequest.RequestId,
+
+                    parentRequestId = oldRequest.RequestId,
+
+                    originalClassDate = originalDate,
+
+                    newClassDate = newDate,
+
+                    day = newRequest.Day,
+
+                    time = newRequest.Time,
+
+                    status = newRequest.Status
+                });
+            }
+            catch (Exception ex)
             {
-                message = "Pre-schedule request sent successfully"
-            });
+                return StatusCode(500, new
+                {
+                    message = "Error creating preschedule request.",
+                    error = ex.Message
+                });
+            }
         }
 
         [Authorize]
@@ -3474,7 +4254,7 @@ namespace HouseofTutorAPI.Controllers
             try
             {
                 // =====================================
-                // GET USER ID FROM TOKEN
+                // STEP 1: GET USER ID FROM TOKEN
                 // =====================================
 
                 var userIdClaim =
@@ -3488,14 +4268,14 @@ namespace HouseofTutorAPI.Controllers
                     });
                 }
 
-                int userId =
-                    int.Parse(userIdClaim.Value);
+                int userId = int.Parse(userIdClaim.Value);
 
                 // =====================================
-                // GET STUDENT
+                // STEP 2: GET STUDENT
                 // =====================================
 
                 var student = await db.Students
+                    .AsNoTracking()
                     .FirstOrDefaultAsync(x =>
                         x.UserId == userId);
 
@@ -3508,7 +4288,8 @@ namespace HouseofTutorAPI.Controllers
                 }
 
                 // =====================================
-                // GET REQUESTS
+                // STEP 3: GET RESCHEDULE / PRESCHEDULE
+                // REQUESTS WITH ORIGINAL CLASS DATE
                 // =====================================
 
                 var requests = await (
@@ -3516,13 +4297,21 @@ namespace HouseofTutorAPI.Controllers
                     from r in db.Requests
 
                     join c in db.Courses
-                    on r.CourseId equals c.CourseId
+                        on r.CourseId equals c.CourseId
 
                     join t in db.Tutors
-                    on r.TutorId equals t.TutorId
+                        on r.TutorId equals t.TutorId
 
                     join u in db.Users
-                    on t.UserId equals u.UserId
+                        on t.UserId equals u.UserId
+
+                    // LEFT JOIN ORIGINAL REQUEST
+                    join originalRequest in db.Requests
+                        on r.ParentRequestId equals
+                           (int?)originalRequest.RequestId
+                        into originalRequests
+
+                    from originalRequest in originalRequests.DefaultIfEmpty()
 
                     where
                         r.StudentId == student.StudentId
@@ -3541,6 +4330,8 @@ namespace HouseofTutorAPI.Controllers
                     {
                         request_id = r.RequestId,
 
+                        parent_request_id = r.ParentRequestId,
+
                         tutor_name = u.FullName,
 
                         course_name = c.CourseTitle,
@@ -3549,27 +4340,50 @@ namespace HouseofTutorAPI.Controllers
 
                         time = r.Time,
 
+                        // Newly selected class date
                         class_date = r.ClassDate,
+
+                        // Original class date:
+                        // First use original_class_date column.
+                        // If NULL, get date from parent request.
+                        original_class_date =
+                            r.OriginalClassDate ??
+                            (originalRequest != null
+                                ? originalRequest.ClassDate
+                                : null),
 
                         request_type = r.RequestType,
 
-                        status = r.Status
+                        status = r.Status,
+
+                        request_date = r.RequestDate
                     }
 
                 ).ToListAsync();
 
-                return Ok(requests);
+                // =====================================
+                // STEP 4: RETURN RESPONSE
+                // =====================================
+
+                return Ok(new
+                {
+                    totalRequests = requests.Count,
+
+                    requests = requests
+                });
             }
             catch (Exception ex)
             {
                 return StatusCode(500, new
                 {
-                    message = ex.Message,
+                    message = "Error getting reschedule requests.",
+
+                    error = ex.Message,
 
                     inner =
                         ex.InnerException != null
-                        ? ex.InnerException.Message
-                        : ""
+                            ? ex.InnerException.Message
+                            : ""
                 });
             }
         }
@@ -6798,50 +7612,73 @@ namespace HouseofTutorAPI.Controllers
             return degrees * (Math.PI / 180);
         }
 
+        // ============================================================
+        // 2. NORMALIZE DAY
+        // Handles Mon vs Monday, Sat vs Saturday, etc.
+        // ============================================================
+
         private string NormalizeDay(string day)
         {
             if (string.IsNullOrWhiteSpace(day))
                 return "";
 
-            day = day.Trim().ToLower();
+            string value = day.Trim().ToLowerInvariant();
 
-            return day switch
+            switch (value)
             {
-                "monday" => "mon",
-                "mon" => "mon",
+                case "mon":
+                case "monday":
+                    return "monday";
 
-                "tuesday" => "tue",
-                "tue" => "tue",
-                "tues" => "tue",
+                case "tue":
+                case "tues":
+                case "tuesday":
+                    return "tuesday";
 
-                "wednesday" => "wed",
-                "wed" => "wed",
+                case "wed":
+                case "wednesday":
+                    return "wednesday";
 
-                "thursday" => "thu",
-                "thu" => "thu",
-                "thur" => "thu",
-                "thurs" => "thu",
+                case "thu":
+                case "thur":
+                case "thurs":
+                case "thursday":
+                    return "thursday";
 
-                "friday" => "fri",
-                "fri" => "fri",
+                case "fri":
+                case "friday":
+                    return "friday";
 
-                // Fix incorrect database values
-                "fir" => "fri",
+                case "sat":
+                case "saturday":
+                    return "saturday";
 
-                "saturday" => "sat",
-                "sat" => "sat",
+                case "sun":
+                case "sunday":
+                    return "sunday";
 
-                "sunday" => "sun",
-                "sun" => "sun",
-
-                _ => day.Length >= 3 ? day.Substring(0, 3) : day
-            };
+                default:
+                    return value;
+            }
         }
+
+
+        // ============================================================
+        // 3. NORMALIZE TIME
+        // Handles spaces, capitalization and dash differences.
+        // ============================================================
 
         private string NormalizeTime(string time)
         {
-            return time.Replace(" ", "")
-                       .ToLower();
+            if (string.IsNullOrWhiteSpace(time))
+                return "";
+
+            return time
+                .Trim()
+                .ToLowerInvariant()
+                .Replace(" ", "")
+                .Replace("–", "-")
+                .Replace("—", "-");
         }
 
         private int GetGradeOrder(string? grade)

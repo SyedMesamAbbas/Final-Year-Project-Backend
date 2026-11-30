@@ -376,6 +376,7 @@ public partial class HouseofTutorContext : DbContext
 
             entity.Property(e => e.RequestId).HasColumnName("request_id");
             entity.Property(e => e.ClassDate).HasColumnName("class_date");
+            entity.Property(e => e.OriginalClassDate).HasColumnName("original_class_date");
             entity.Property(e => e.CourseId).HasColumnName("course_id");
             entity.Property(e => e.Day)
                 .HasMaxLength(20)
