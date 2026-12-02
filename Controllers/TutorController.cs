@@ -4117,7 +4117,7 @@ namespace HouseofTutorAPI.Controllers
             var students = await db.Requests
                 .Where(r =>
                     r.TutorId == tutor.TutorId &&
-                    r.Status == "Accepted")
+                    (r.Status == "Accepted" || r.Status == "Complete" || r.Status == "Cancelled"))
                 .Select(r => new TutorStudentCourseDto
                 {
                     StudentId = r.Student.StudentId,

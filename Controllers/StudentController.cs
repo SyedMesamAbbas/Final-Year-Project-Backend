@@ -676,6 +676,7 @@ namespace HouseofTutorAPI.Controllers
             });
         }
 
+
         //[Authorize]
         //[HttpGet("search-by-time-location-visiting-tutor")] // Search tutor and sort Also there is condition to search only VISITING tutor's
         //public async Task<IActionResult> SearchTutorByTimeAndLocation(double userLat, double userLng, int courseId, string sortBy = "feedback")
@@ -2778,9 +2779,32 @@ namespace HouseofTutorAPI.Controllers
 
             try
             {
-                // STEP 1: Validate tutors
-                if (dto.tutor_ids == null ||
-                    dto.tutor_ids.Count == 0)
+                // =========================================
+                // STEP 1: VALIDATE DTO
+                // =========================================
+
+                if (dto == null)
+                {
+                    return BadRequest(new
+                    {
+                        message = "Invalid request data."
+                    });
+                }
+
+                if (dto.course_id <= 0)
+                {
+                    return BadRequest(new
+                    {
+                        message = "Valid course is required."
+                    });
+                }
+
+                // =========================================
+                // STEP 2: VALIDATE TUTOR REQUESTS
+                // =========================================
+
+                if (dto.tutor_requests == null ||
+                    dto.tutor_requests.Count == 0)
                 {
                     return BadRequest(new
                     {
@@ -2788,19 +2812,111 @@ namespace HouseofTutorAPI.Controllers
                     });
                 }
 
-                dto.tutor_ids = dto.tutor_ids.Distinct().ToList();
+                // Each tutor must appear only once
+                var duplicateTutorIds = dto.tutor_requests
+                    .GroupBy(x => x.tutor_id)
+                    .Where(g => g.Count() > 1)
+                    .Select(g => g.Key)
+                    .ToList();
 
-                // STEP 2: Validate day and time
-                if (string.IsNullOrWhiteSpace(dto.day) ||
-                    string.IsNullOrWhiteSpace(dto.time))
+                if (duplicateTutorIds.Any())
                 {
                     return BadRequest(new
                     {
-                        message = "Day or time missing."
+                        message = "Duplicate tutors are not allowed.",
+                        duplicate_tutor_ids = duplicateTutorIds
                     });
                 }
 
-                // STEP 3: Validate learning mode
+                // =========================================
+                // STEP 3: VALIDATE INDIVIDUAL TUTOR SLOTS
+                // =========================================
+
+                foreach (var tutorSlot in dto.tutor_requests)
+                {
+                    if (tutorSlot.tutor_id <= 0)
+                    {
+                        return BadRequest(new
+                        {
+                            message = "Invalid tutor ID."
+                        });
+                    }
+
+                    if (string.IsNullOrWhiteSpace(tutorSlot.day))
+                    {
+                        return BadRequest(new
+                        {
+                            message = $"Day is missing for Tutor ID {tutorSlot.tutor_id}."
+                        });
+                    }
+
+                    // =========================================
+                    // NORMALIZE DAY USING EXISTING HELPER
+                    // DO NOT MODIFY NormalizeDay()
+                    // =========================================
+
+                    string normalizedDay = NormalizeDay(tutorSlot.day);
+
+                    // Convert normalized day into DayOfWeek
+                    if (!Enum.TryParse<DayOfWeek>(
+                            normalizedDay,
+                            true,
+                            out DayOfWeek selectedDay))
+                    {
+                        return BadRequest(new
+                        {
+                            message = $"Invalid day for Tutor ID {tutorSlot.tutor_id}.",
+                            received_day = tutorSlot.day,
+                            normalized_day = normalizedDay,
+                            allowed_days = new[]
+                            {
+                                "Monday",
+                                "Tuesday",
+                                "Wednesday",
+                                "Thursday",
+                                "Friday",
+                                "Saturday",
+                                "Sunday"
+                            }
+                        });
+                    }
+
+                    if (string.IsNullOrWhiteSpace(tutorSlot.time))
+                    {
+                        return BadRequest(new
+                        {
+                            message = $"Time is missing for Tutor ID {tutorSlot.tutor_id}."
+                        });
+                    }
+
+                    // =========================================
+                    // STORE STANDARD DAY FORMAT
+                    // =========================================
+
+                    // Sat  -> Saturday
+                    // Mon  -> Monday
+                    // Tue  -> Tuesday
+                    // Wed  -> Wednesday
+                    // Thu  -> Thursday
+                    // Fri  -> Friday
+                    // Sun  -> Sunday
+
+                    tutorSlot.day = selectedDay.ToString();
+
+                    // =========================================
+                    // NORMALIZE TIME USING EXISTING HELPER
+                    // =========================================
+
+                    // Keep original display format but remove
+                    // unnecessary leading/trailing spaces.
+
+                    tutorSlot.time = tutorSlot.time.Trim();
+                }
+
+                // =========================================
+                // STEP 4: VALIDATE LEARNING MODE
+                // =========================================
+
                 if (string.IsNullOrWhiteSpace(dto.learning_mode))
                 {
                     return BadRequest(new
@@ -2809,7 +2925,27 @@ namespace HouseofTutorAPI.Controllers
                     });
                 }
 
-                if (dto.learning_mode == "SpecificTime")
+                string learningMode = dto.learning_mode.Trim();
+
+                if (!string.Equals(
+                        learningMode,
+                        "FullTime",
+                        StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(
+                        learningMode,
+                        "SpecificTime",
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    return BadRequest(new
+                    {
+                        message = "Invalid learning mode. Use FullTime or SpecificTime."
+                    });
+                }
+
+                if (string.Equals(
+                        learningMode,
+                        "SpecificTime",
+                        StringComparison.OrdinalIgnoreCase))
                 {
                     if (!dto.learning_duration.HasValue ||
                         dto.learning_duration.Value <= 0 ||
@@ -2820,9 +2956,28 @@ namespace HouseofTutorAPI.Controllers
                             message = "Learning duration and unit are required."
                         });
                     }
+
+                    string durationUnit =
+                        dto.learning_duration_unit.Trim();
+
+                    if (!new[] { "Days", "Weeks", "Months" }
+                        .Contains(durationUnit, StringComparer.OrdinalIgnoreCase))
+                    {
+                        return BadRequest(new
+                        {
+                            message = "Invalid learning duration unit. Use Days, Weeks or Months."
+                        });
+                    }
+
+                    dto.learning_duration_unit =
+                        char.ToUpper(durationUnit[0]) +
+                        durationUnit.Substring(1).ToLower();
                 }
 
-                // STEP 4: Logged-in student
+                // =========================================
+                // STEP 5: GET LOGGED-IN STUDENT
+                // =========================================
+
                 var userIdClaim =
                     User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
 
@@ -2845,9 +3000,13 @@ namespace HouseofTutorAPI.Controllers
                     });
                 }
 
-                // STEP 5: Get course
+                // =========================================
+                // STEP 6: GET COURSE
+                // =========================================
+
                 var course = await db.Courses
-                    .FirstOrDefaultAsync(c => c.CourseId == dto.course_id);
+                    .FirstOrDefaultAsync(c =>
+                        c.CourseId == dto.course_id);
 
                 if (course == null)
                 {
@@ -2857,7 +3016,10 @@ namespace HouseofTutorAPI.Controllers
                     });
                 }
 
-                // STEP 6: Get Admin's original course plan
+                // =========================================
+                // STEP 7: GET ADMIN COURSE PLAN
+                // =========================================
+
                 int originalWeeks =
                     course.StandardDurationWeeks;
 
@@ -2869,20 +3031,22 @@ namespace HouseofTutorAPI.Controllers
                 {
                     return BadRequest(new
                     {
-                        message = "Admin has not configured the course duration and classes per week."
+                        message = "Admin has not configured course duration and classes per week."
                     });
                 }
 
                 int originalTotalClasses =
                     originalWeeks * originalClassesPerWeek;
 
-                // STEP 7: Determine plan type
+                // =========================================
+                // STEP 8: DETERMINE PLAN TYPE
+                // =========================================
+
                 bool isAccelerated =
                     string.Equals(
                         dto.plan_type?.Trim(),
                         "Accelerated",
-                        StringComparison.OrdinalIgnoreCase
-                    );
+                        StringComparison.OrdinalIgnoreCase);
 
                 if (!string.IsNullOrWhiteSpace(dto.plan_type) &&
                     !isAccelerated &&
@@ -2901,13 +3065,15 @@ namespace HouseofTutorAPI.Controllers
                     ? "Accelerated"
                     : "Normal";
 
-                // Normal plan automatically uses Admin's settings
                 int requestedWeeks = originalWeeks;
 
                 int requestedClassesPerWeek =
                     originalClassesPerWeek;
 
-                // STEP 8: Validate accelerated plan
+                // =========================================
+                // STEP 9: VALIDATE ACCELERATED PLAN
+                // =========================================
+
                 if (isAccelerated)
                 {
                     if (!dto.requested_duration_weeks.HasValue ||
@@ -2938,7 +3104,7 @@ namespace HouseofTutorAPI.Controllers
                     {
                         return BadRequest(new
                         {
-                            message = "Accelerated duration must be shorter than the standard course duration."
+                            message = "Accelerated duration must be shorter than standard course duration."
                         });
                     }
 
@@ -2950,20 +3116,24 @@ namespace HouseofTutorAPI.Controllers
                         return BadRequest(new
                         {
                             message = "Total classes must remain equal to the original course plan.",
-
                             original_total_classes = originalTotalClasses,
-
                             requested_total_classes = requestedTotal
                         });
                     }
                 }
 
-                // STEP 9: Start date
+                // =========================================
+                // STEP 10: VALIDATE START DATE
+                // =========================================
+
                 DateOnly startDate =
                     dto.start_date ??
                     DateOnly.FromDateTime(DateTime.Today);
 
-                if (startDate < DateOnly.FromDateTime(DateTime.Today))
+                DateOnly today =
+                    DateOnly.FromDateTime(DateTime.Today);
+
+                if (startDate < today)
                 {
                     return BadRequest(new
                     {
@@ -2971,12 +3141,19 @@ namespace HouseofTutorAPI.Controllers
                     });
                 }
 
-                // STEP 10: Validate tutors
+                // =========================================
+                // STEP 11: VALIDATE ALL SELECTED TUTORS
+                // =========================================
+
+                var selectedTutorIds = dto.tutor_requests
+                    .Select(x => x.tutor_id)
+                    .ToList();
+
                 var tutors = await db.Tutors
-                    .Where(t => dto.tutor_ids.Contains(t.TutorId))
+                    .Where(t => selectedTutorIds.Contains(t.TutorId))
                     .ToListAsync();
 
-                var missingTutorIds = dto.tutor_ids
+                var missingTutorIds = selectedTutorIds
                     .Except(tutors.Select(t => t.TutorId))
                     .ToList();
 
@@ -2985,12 +3162,14 @@ namespace HouseofTutorAPI.Controllers
                     return NotFound(new
                     {
                         message = "One or more tutors were not found.",
-
                         missing_tutor_ids = missingTutorIds
                     });
                 }
 
-                // STEP 11: Check existing searching group
+                // =========================================
+                // STEP 12: CHECK EXISTING SEARCHING GROUP
+                // =========================================
+
                 var existingGroup = await db.RequestGroups
                     .FirstOrDefaultAsync(g =>
                         g.StudentId == student.StudentId &&
@@ -3002,12 +3181,14 @@ namespace HouseofTutorAPI.Controllers
                     return BadRequest(new
                     {
                         message = "You already have an active tutor request.",
-
                         request_group_id = existingGroup.RequestGroupId
                     });
                 }
 
-                // STEP 12: Create request group
+                // =========================================
+                // STEP 13: CREATE REQUEST GROUP
+                // =========================================
+
                 var group = new RequestGroup
                 {
                     StudentId = student.StudentId,
@@ -3025,24 +3206,24 @@ namespace HouseofTutorAPI.Controllers
 
                 await db.SaveChangesAsync();
 
-                // STEP 13: CREATE COURSE PLAN FOR BOTH NORMAL
-                // AND ACCELERATED COURSES
+                // =========================================
+                // STEP 14: CREATE COURSE PLAN
+                // =========================================
 
                 var plan = new RequestCoursePlan
                 {
                     RequestGroupId = group.RequestGroupId,
 
-                    // Admin's original settings
                     OriginalDurationWeeks = originalWeeks,
 
-                    OriginalClassesPerWeek = originalClassesPerWeek,
+                    OriginalClassesPerWeek =
+                        originalClassesPerWeek,
 
-                    // Selected plan settings
                     RequestedDurationWeeks = requestedWeeks,
 
-                    RequestedClassesPerWeek = requestedClassesPerWeek,
+                    RequestedClassesPerWeek =
+                        requestedClassesPerWeek,
 
-                    // Total classes remain the same
                     TotalClasses = originalTotalClasses,
 
                     PlanType = planType,
@@ -3060,48 +3241,94 @@ namespace HouseofTutorAPI.Controllers
 
                 await db.SaveChangesAsync();
 
-                // STEP 14: Create tutor requests
+                // =========================================
+                // STEP 15: CREATE INDIVIDUAL TUTOR REQUESTS
+                // =========================================
+
                 DateTime now = DateTime.Now;
 
                 var requests = new List<Request>();
 
-                for (int i = 0; i < dto.tutor_ids.Count; i++)
+                for (int i = 0; i < dto.tutor_requests.Count; i++)
                 {
+                    var tutorSlot = dto.tutor_requests[i];
+
                     bool isFirstTutor = i == 0;
+
+                    // =====================================
+                    // FIND FIRST CLASS DATE FOR THIS TUTOR
+                    // =====================================
+
+                    // Each tutor can have a different day.
+                    // ClassDate must match that tutor's selected day.
+
+                    DayOfWeek selectedDay =
+                        Enum.Parse<DayOfWeek>(
+                            tutorSlot.day,
+                            true);
+
+                    int daysToAdd =
+                        ((int)selectedDay -
+                         (int)startDate.DayOfWeek + 7) % 7;
+
+                    DateOnly tutorClassDate =
+                        startDate.AddDays(daysToAdd);
+
+                    // =====================================
+                    // CREATE REQUEST
+                    // =====================================
 
                     var tutorRequest = new Request
                     {
                         StudentId = student.StudentId,
 
-                        TutorId = dto.tutor_ids[i],
+                        TutorId = tutorSlot.tutor_id,
 
                         CourseId = dto.course_id,
 
-                        Time = dto.time,
+                        // IMPORTANT:
+                        // Each tutor gets their own time.
+                        Time = tutorSlot.time,
 
                         RequestDate = now,
 
-                        Status = isFirstTutor ? "Pending" : "Queued",
+                        Status = isFirstTutor
+                            ? "Pending"
+                            : "Queued",
 
-                        ClassDate = startDate,
+                        // Individual tutor class date
+                        ClassDate = tutorClassDate,
 
-                        Day = dto.day,
+                        // Individual tutor day
+                        Day = tutorSlot.day,
 
                         RequestType = "Normal",
 
                         ParentRequestId = null,
 
-                        LearningMode = dto.learning_mode,
+                        LearningMode = learningMode,
 
-                        LearningDuration = dto.learning_duration,
+                        LearningDuration =
+                            string.Equals(
+                                learningMode,
+                                "SpecificTime",
+                                StringComparison.OrdinalIgnoreCase)
+                                ? dto.learning_duration
+                                : null,
 
                         LearningDurationUnit =
-                            dto.learning_duration_unit,
+                            string.Equals(
+                                learningMode,
+                                "SpecificTime",
+                                StringComparison.OrdinalIgnoreCase)
+                                ? dto.learning_duration_unit
+                                : null,
 
                         RequestGroupId = group.RequestGroupId,
 
                         TutorSequence = i + 1,
 
+                        // Only first tutor receives request immediately
                         ResponseDeadline = isFirstTutor
                             ? now.AddMinutes(2)
                             : null
@@ -3114,19 +3341,30 @@ namespace HouseofTutorAPI.Controllers
 
                 await db.SaveChangesAsync();
 
-                // STEP 15: Set current request
-                group.CurrentRequestId = requests[0].RequestId;
+                // =========================================
+                // STEP 16: SET CURRENT REQUEST
+                // =========================================
+
+                group.CurrentRequestId =
+                    requests[0].RequestId;
 
                 await db.SaveChangesAsync();
 
+                // =========================================
+                // STEP 17: COMMIT TRANSACTION
+                // =========================================
+
                 await transaction.CommitAsync();
 
-                // STEP 16: Response
+                // =========================================
+                // STEP 18: RESPONSE
+                // =========================================
+
                 return Ok(new
                 {
                     success = true,
 
-                    message = "Tutor request created successfully.",
+                    message = "Tutor requests created successfully. Each tutor has their own selected day and time.",
 
                     request_group_id = group.RequestGroupId,
 
@@ -3160,7 +3398,27 @@ namespace HouseofTutorAPI.Controllers
 
                     total_classes = originalTotalClasses,
 
-                    start_date = startDate
+                    start_date = startDate,
+
+                    // Return each tutor's individual selection
+                    tutor_requests = requests.Select(r => new
+                    {
+                        request_id = r.RequestId,
+
+                        tutor_id = r.TutorId,
+
+                        tutor_sequence = r.TutorSequence,
+
+                        day = r.Day,
+
+                        time = r.Time,
+
+                        class_date = r.ClassDate,
+
+                        status = r.Status,
+
+                        response_deadline = r.ResponseDeadline
+                    }).ToList()
                 });
             }
             catch (Exception ex)
@@ -3169,12 +3427,13 @@ namespace HouseofTutorAPI.Controllers
 
                 return StatusCode(500, new
                 {
-                    message = "Error while creating tutor request.",
+                    message = "Error while creating tutor requests.",
 
                     error = ex.InnerException?.Message ?? ex.Message
                 });
             }
         }
+
 
         [Authorize]
         [HttpGet("all-classes")]
@@ -8046,25 +8305,19 @@ namespace HouseofTutorAPI.Controllers
         public string time { get; set; }
     }
 
-    //Request Multiple tutor 
+
     public class CreateRequestDto
     {
-        public List<int> tutor_ids { get; set; } = new List<int>();
-
         public int course_id { get; set; }
 
-        public string day { get; set; }
-
-        public string time { get; set; }
+        // Each tutor has an individual day and time
+        public List<CreateTutorRequestDto> tutor_requests { get; set; } = new();
 
         public string learning_mode { get; set; }
 
         public int? learning_duration { get; set; }
 
         public string? learning_duration_unit { get; set; }
-
-        // New accelerated course plan fields
-        // Normal request mein in fields ko send karna zaroori nahi.
 
         public string? plan_type { get; set; }
 
@@ -8074,6 +8327,16 @@ namespace HouseofTutorAPI.Controllers
 
         public DateOnly? start_date { get; set; }
     }
+
+    public class CreateTutorRequestDto
+    {
+        public int tutor_id { get; set; }
+
+        public string day { get; set; }
+
+        public string time { get; set; }
+    }
+
     public class StudentSaveScheduleDto
     {
         public string? availabilityType { get; set; }

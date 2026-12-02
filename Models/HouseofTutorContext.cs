@@ -70,6 +70,7 @@ public partial class HouseofTutorContext : DbContext
     public virtual DbSet<TutorPreviousTeacher> TutorPreviousTeachers { get; set; }
 
     public virtual DbSet<TutorCourseProgrammingLanguage> TutorCourseProgrammingLanguages { get; set; }
+    public DbSet<RequestSlot> RequestSlots { get; set; }
 
     public virtual DbSet<User> Users { get; set; }
 
@@ -574,24 +575,55 @@ public partial class HouseofTutorContext : DbContext
 
         modelBuilder.Entity<StudentCourse>(entity =>
         {
-            entity.HasKey(e => new { e.StudentId, e.CourseId }).HasName("PK__Student___D2C2E9E09DC4D622");
+            entity.HasKey(e => new { e.StudentId, e.CourseId })
+                .HasName("PK__Student___D2C2E9E09DC4D622");
 
             entity.ToTable("Student_Course");
 
-            entity.Property(e => e.StudentId).HasColumnName("student_id");
-            entity.Property(e => e.CourseId).HasColumnName("course_id");
+            entity.Property(e => e.StudentId)
+                .HasColumnName("student_id");
+
+            entity.Property(e => e.CourseId)
+                .HasColumnName("course_id");
+
             entity.Property(e => e.Grade)
                 .HasMaxLength(10)
                 .IsUnicode(false)
                 .HasColumnName("grade");
-            entity.Property(e => e.PreferredLanguageId).HasColumnName("preferred_language_id");
 
-            entity.HasOne(d => d.Course).WithMany(p => p.StudentCourses)
+            entity.Property(e => e.PreferredLanguageId)
+                .HasColumnName("preferred_language_id");
+
+            // =========================================
+            // STUDENT COURSE ENROLLMENT PLAN COLUMNS
+            // =========================================
+
+            entity.Property(e => e.SelectedPlanType)
+                .HasMaxLength(20)
+                .IsUnicode(false)
+                .HasColumnName("selected_plan_type");
+
+            entity.Property(e => e.SelectedDurationWeeks)
+                .HasColumnName("selected_duration_weeks");
+
+            entity.Property(e => e.SelectedClassesPerWeek)
+                .HasColumnName("selected_classes_per_week");
+
+            entity.Property(e => e.SelectedTotalClasses)
+                .HasColumnName("selected_total_classes");
+
+            // =========================================
+            // RELATIONSHIPS
+            // =========================================
+
+            entity.HasOne(d => d.Course)
+                .WithMany(p => p.StudentCourses)
                 .HasForeignKey(d => d.CourseId)
                 .OnDelete(DeleteBehavior.ClientSetNull)
                 .HasConstraintName("FK__Student_C__cours__72C60C4A");
 
-            entity.HasOne(d => d.PreferredLanguage).WithMany(p => p.StudentCourses)
+            entity.HasOne(d => d.PreferredLanguage)
+                .WithMany(p => p.StudentCourses)
                 .HasForeignKey(d => d.PreferredLanguageId)
                 .HasConstraintName("FK_StudentCourse_Language");
         });
