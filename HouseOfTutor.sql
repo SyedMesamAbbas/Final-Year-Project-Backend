@@ -128,6 +128,10 @@ CREATE TABLE Student_Course (
     grade VARCHAR(10), 
     preferred_language_id INT NULL,
     FOREIGN KEY (preferred_language_id) REFERENCES Programming_Language(language_id),
+    selected_plan_type VARCHAR(20) NULL,
+    selected_duration_weeks INT NULL,
+    selected_classes_per_week INT NULL,
+    selected_total_classes INT NULL,
 
     PRIMARY KEY (student_id, course_id),
     FOREIGN KEY (course_id) REFERENCES Course(course_id)
@@ -660,6 +664,26 @@ CREATE TABLE Course_Code
         UNIQUE (institute, course_code, program)
 );
 
+CREATE TABLE Request_Slot
+(
+    request_slot_id INT PRIMARY KEY IDENTITY(1,1),
+
+    request_id INT NOT NULL,
+
+    day VARCHAR(20) NOT NULL,
+
+    start_time TIME NOT NULL,
+
+    end_time TIME NOT NULL,
+
+    created_date DATETIME DEFAULT GETDATE(),
+
+    FOREIGN KEY (request_id)
+        REFERENCES Request(request_id),
+
+    CHECK (start_time < end_time)
+);
+
 
 -- ==========================================
 -- 11. USEFUL SEARCH INDEXES
@@ -722,6 +746,8 @@ Update Tutor_Course set is_completed=0 where course_id=1
 Update Request set class_date='2026-11-29' where request_id=3028
 Update Request set class_date='2026-11-29' where request_id=5216
 UPDATE Tutor_Course SET grade_verification_status='Verified'
+DELETE FROM Request WHERE request_id >= 5256;
+
 Delete from Users where user_id=2039
 Delete from Tutor where user_id=2039
 Delete Request where request_id=5200
@@ -807,7 +833,12 @@ Update Request set Time='10:00-11:00 am' where request_id in (3037,3038)
 
 
 
-
+ALTER TABLE Student_Course
+ADD
+    selected_plan_type VARCHAR(20) NULL,
+    selected_duration_weeks INT NULL,
+    selected_classes_per_week INT NULL,
+    selected_total_classes INT NULL;
 
 
 

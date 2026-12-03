@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using System.ComponentModel.DataAnnotations;
 using System.IdentityModel.Tokens.Jwt;
+using System.Linq;
 using System.Security.Claims;
 using static System.Runtime.InteropServices.JavaScript.JSType;
 
@@ -535,7 +536,7 @@ namespace HouseofTutorAPI.Controllers
         //    return Ok(courses);
         //}
 
-        
+
         [Authorize]// GET ALL COURSES WITH SEARCH BY COURSE NAME OR COURSE CODE
         [HttpGet("all-courses")]
         public async Task<IActionResult> GetAllCourses([FromQuery] string? search = null)
@@ -687,9 +688,15 @@ namespace HouseofTutorAPI.Controllers
                     return Conflict(new { message = "You are already enrolled in one or more selected courses." });
                 throw;
             }
-            return Ok(new { message = "Course enrolled successfully.", added = ids.Count,
-                plan_type = plan.Type, duration_weeks = plan.Weeks,
-                classes_per_week = plan.ClassesPerWeek, total_classes = 16 });
+            return Ok(new
+            {
+                message = "Course enrolled successfully.",
+                added = ids.Count,
+                plan_type = plan.Type,
+                duration_weeks = plan.Weeks,
+                classes_per_week = plan.ClassesPerWeek,
+                total_classes = 16
+            });
         }
 
 
@@ -1475,7 +1482,7 @@ namespace HouseofTutorAPI.Controllers
 
         [Authorize]
         [HttpGet("search-by-time-location-visiting-tutor")]
-        public async Task<IActionResult> SearchTutorByTimeAndLocation(double userLat,double userLng,int courseId,string sortBy = "feedback")
+        public async Task<IActionResult> SearchTutorByTimeAndLocation(double userLat, double userLng, int courseId, string sortBy = "feedback")
         {
             try
             {
@@ -1513,6 +1520,35 @@ namespace HouseofTutorAPI.Controllers
                 {
                     return NotFound(new { message = "Course not found." });
                 }
+
+                // =====================================================
+                // STEP 1.5: LOAD STUDENT'S ENROLLED COURSE PLAN
+                //
+                // The plan saved at enrollment decides how many common
+                // weekly slots a tutor must share with the student
+                // before the tutor is shown in the results:
+                //
+                //   1   -> Normal       16 weeks x 1 class/week -> 1 slot
+                //   2   -> Accelerated   8 weeks x 2 classes/week -> 2 slots
+                //   4   -> Accelerated   4 weeks x 4 classes/week -> 4 slots
+                // =====================================================
+
+                var enrollment = await db.StudentCourses
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(sc =>
+                        sc.StudentId == studentId &&
+                        sc.CourseId == courseId);
+
+                int requiredSlotsPerWeek =
+                    enrollment?.SelectedClassesPerWeek ?? 1;
+
+                if (requiredSlotsPerWeek < 1)
+                {
+                    requiredSlotsPerWeek = 1;
+                }
+
+                string enrolledPlanType =
+                    enrollment?.SelectedPlanType ?? "Normal";
 
                 // =====================================================
                 // STEP 2: NORMALIZE SORT
@@ -1876,7 +1912,14 @@ namespace HouseofTutorAPI.Controllers
                             CommonSlots = commonSlots
                         };
                     })
-                    .Where(x => x.CommonSlots.Any())
+                    // PLAN FILTER: a tutor is only shown when they share
+                    // at least the number of AVAILABLE common weekly slots
+                    // required by the student's enrolled course plan
+                    // (1 slot for Normal, 2 for Fast track 8x2,
+                    //  4 for Fast track 4x4).
+                    .Where(x =>
+                        x.CommonSlots.Count(s => s.is_available) >=
+                        requiredSlotsPerWeek)
                     .ToList();
 
                 // =====================================================
@@ -2049,6 +2092,8 @@ namespace HouseofTutorAPI.Controllers
                     sort_by = sortBy,
                     course_id = courseId,
                     teaching_mode = "Visiting",
+                    plan_type = enrolledPlanType,
+                    required_slots_per_week = requiredSlotsPerWeek,
                     total_tutors = result.Count,
                     tutors = result
                 });
@@ -2069,7 +2114,7 @@ namespace HouseofTutorAPI.Controllers
 
         [Authorize]
         [HttpGet("search-non-visiting-tutors")]
-        public async Task<IActionResult> SearchNonVisitingTutors(int courseId,string sortBy = "feedback")
+        public async Task<IActionResult> SearchNonVisitingTutors(int courseId, string sortBy = "feedback")
         {
             try
             {
@@ -2116,6 +2161,35 @@ namespace HouseofTutorAPI.Controllers
                         message = "Course not found."
                     });
                 }
+
+                // =====================================================
+                // STEP 1.5: LOAD STUDENT'S ENROLLED COURSE PLAN
+                //
+                // The plan saved at enrollment decides how many common
+                // weekly slots a tutor must share with the student
+                // before the tutor is shown in the results:
+                //
+                //   1   -> Normal       16 weeks x 1 class/week -> 1 slot
+                //   2   -> Accelerated   8 weeks x 2 classes/week -> 2 slots
+                //   4   -> Accelerated   4 weeks x 4 classes/week -> 4 slots
+                // =====================================================
+
+                var enrollment = await db.StudentCourses
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(sc =>
+                        sc.StudentId == studentId &&
+                        sc.CourseId == courseId);
+
+                int requiredSlotsPerWeek =
+                    enrollment?.SelectedClassesPerWeek ?? 1;
+
+                if (requiredSlotsPerWeek < 1)
+                {
+                    requiredSlotsPerWeek = 1;
+                }
+
+                string enrolledPlanType =
+                    enrollment?.SelectedPlanType ?? "Normal";
 
                 // =====================================================
                 // STEP 2: NORMALIZE SORT
@@ -2589,7 +2663,14 @@ namespace HouseofTutorAPI.Controllers
                             CommonSlots = commonSlots
                         };
                     })
-                    .Where(x => x.CommonSlots.Any(s => s.is_available))
+                    // PLAN FILTER: a tutor is only shown when they share
+                    // at least the number of AVAILABLE common weekly slots
+                    // required by the student's enrolled course plan
+                    // (1 slot for Normal, 2 for Fast track 8x2,
+                    //  4 for Fast track 4x4).
+                    .Where(x =>
+                        x.CommonSlots.Count(s => s.is_available) >=
+                        requiredSlotsPerWeek)
                     .ToList();
 
                 // =====================================================
@@ -2765,6 +2846,10 @@ namespace HouseofTutorAPI.Controllers
 
                     teaching_mode = "Non-Visiting",
 
+                    plan_type = enrolledPlanType,
+
+                    required_slots_per_week = requiredSlotsPerWeek,
+
                     total_tutors = result.Count,
 
                     tutors = result
@@ -2846,7 +2931,16 @@ namespace HouseofTutorAPI.Controllers
 
                 // =========================================
                 // STEP 3: VALIDATE INDIVIDUAL TUTOR SLOTS
+                //
+                // Each tutor now carries ALL the weekly slots the
+                // student selected for them (exactly 1, 2 or 4
+                // slots depending on the enrolled course plan).
+                // The old single day/time fields are still
+                // accepted as a fallback for one-slot plans.
                 // =========================================
+
+                var normalizedSlotsByTutor =
+                    new Dictionary<int, List<(string Day, string Time)>>();
 
                 foreach (var tutorSlot in dto.tutor_requests)
                 {
@@ -2858,75 +2952,146 @@ namespace HouseofTutorAPI.Controllers
                         });
                     }
 
-                    if (string.IsNullOrWhiteSpace(tutorSlot.day))
+                    // Build the raw slot list for this tutor.
+
+                    var rawSlots = new List<(string? Day, string? Time)>();
+
+                    if (tutorSlot.slots != null &&
+                        tutorSlot.slots.Count > 0)
                     {
-                        return BadRequest(new
+                        foreach (var slot in tutorSlot.slots)
                         {
-                            message = $"Day is missing for Tutor ID {tutorSlot.tutor_id}."
-                        });
+                            rawSlots.Add((slot?.day, slot?.time));
+                        }
+                    }
+                    else
+                    {
+                        // Backward compatibility: old clients
+                        // send a single day/time pair.
+
+                        rawSlots.Add((tutorSlot.day, tutorSlot.time));
                     }
 
-                    // =========================================
-                    // NORMALIZE DAY USING EXISTING HELPER
-                    // DO NOT MODIFY NormalizeDay()
-                    // =========================================
+                    var tutorSlots =
+                        new List<(string Day, string Time)>();
 
-                    string normalizedDay = NormalizeDay(tutorSlot.day);
-
-                    // Convert normalized day into DayOfWeek
-                    if (!Enum.TryParse<DayOfWeek>(
-                            normalizedDay,
-                            true,
-                            out DayOfWeek selectedDay))
+                    foreach (var rawSlot in rawSlots)
                     {
-                        return BadRequest(new
+                        if (string.IsNullOrWhiteSpace(rawSlot.Day))
                         {
-                            message = $"Invalid day for Tutor ID {tutorSlot.tutor_id}.",
-                            received_day = tutorSlot.day,
-                            normalized_day = normalizedDay,
-                            allowed_days = new[]
+                            return BadRequest(new
                             {
-                                "Monday",
-                                "Tuesday",
-                                "Wednesday",
-                                "Thursday",
-                                "Friday",
-                                "Saturday",
-                                "Sunday"
-                            }
-                        });
+                                message = $"Day is missing for Tutor ID {tutorSlot.tutor_id}."
+                            });
+                        }
+
+                        // =====================================
+                        // NORMALIZE DAY USING EXISTING HELPER
+                        // DO NOT MODIFY NormalizeDay()
+                        // =====================================
+
+                        string normalizedDay =
+                            NormalizeDay(rawSlot.Day);
+
+                        // Convert normalized day into DayOfWeek
+                        if (!Enum.TryParse<DayOfWeek>(
+                                normalizedDay,
+                                true,
+                                out DayOfWeek selectedDay))
+                        {
+                            return BadRequest(new
+                            {
+                                message = $"Invalid day for Tutor ID {tutorSlot.tutor_id}.",
+                                received_day = rawSlot.Day,
+                                normalized_day = normalizedDay,
+                                allowed_days = new[]
+                                {
+                                    "Monday",
+                                    "Tuesday",
+                                    "Wednesday",
+                                    "Thursday",
+                                    "Friday",
+                                    "Saturday",
+                                    "Sunday"
+                                }
+                            });
+                        }
+
+                        if (string.IsNullOrWhiteSpace(rawSlot.Time))
+                        {
+                            return BadRequest(new
+                            {
+                                message = $"Time is missing for Tutor ID {tutorSlot.tutor_id}."
+                            });
+                        }
+
+                        // =====================================
+                        // STORE STANDARD DAY FORMAT
+                        // =====================================
+
+                        // Sat  -> Saturday
+                        // Mon  -> Monday
+                        // Tue  -> Tuesday
+                        // Wed  -> Wednesday
+                        // Thu  -> Thursday
+                        // Fri  -> Friday
+                        // Sun  -> Sunday
+
+                        // =====================================
+                        // NORMALIZE TIME
+                        // =====================================
+
+                        // Keep original display format but remove
+                        // unnecessary leading/trailing spaces.
+
+                        string slotTime = rawSlot.Time.Trim();
+
+                        // The time must be a parseable range
+                        // because it is stored as start/end in
+                        // the Request_Slot table.
+
+                        if (!TryParseTimeRange(
+                                slotTime,
+                                out TimeSpan slotStartTime,
+                                out TimeSpan slotEndTime))
+                        {
+                            return BadRequest(new
+                            {
+                                message =
+                                    "Invalid time format. Use a range like 4:00-5:00 pm.",
+
+                                tutor_id = tutorSlot.tutor_id,
+
+                                time = slotTime
+                            });
+                        }
+
+                        tutorSlots.Add(
+                            (selectedDay.ToString(), slotTime));
                     }
 
-                    if (string.IsNullOrWhiteSpace(tutorSlot.time))
+                    // =========================================
+                    // DUPLICATE SLOT CHECK WITHIN THE TUTOR
+                    // =========================================
+
+                    bool hasDuplicateSlot = tutorSlots
+                        .GroupBy(s =>
+                            NormalizeDay(s.Day) + "|" +
+                            NormalizeTime(s.Time))
+                        .Any(g => g.Count() > 1);
+
+                    if (hasDuplicateSlot)
                     {
                         return BadRequest(new
                         {
-                            message = $"Time is missing for Tutor ID {tutorSlot.tutor_id}."
+                            message =
+                                "Duplicate slots are not allowed " +
+                                $"for Tutor ID {tutorSlot.tutor_id}."
                         });
                     }
 
-                    // =========================================
-                    // STORE STANDARD DAY FORMAT
-                    // =========================================
-
-                    // Sat  -> Saturday
-                    // Mon  -> Monday
-                    // Tue  -> Tuesday
-                    // Wed  -> Wednesday
-                    // Thu  -> Thursday
-                    // Fri  -> Friday
-                    // Sun  -> Sunday
-
-                    tutorSlot.day = selectedDay.ToString();
-
-                    // =========================================
-                    // NORMALIZE TIME USING EXISTING HELPER
-                    // =========================================
-
-                    // Keep original display format but remove
-                    // unnecessary leading/trailing spaces.
-
-                    tutorSlot.time = tutorSlot.time.Trim();
+                    normalizedSlotsByTutor[tutorSlot.tutor_id] =
+                        tutorSlots;
                 }
 
                 // =========================================
@@ -3052,6 +3217,39 @@ namespace HouseofTutorAPI.Controllers
                 const int originalTotalClasses = 16;
 
                 // =========================================
+                // STEP 6.5: ENFORCE EXACT SLOT COUNT PER TUTOR
+                //
+                //   Plan 1   (Normal)      -> exactly 1 slot/week
+                //   Plan 2.1 (Accelerated) -> exactly 2 slots/week
+                //   Plan 2.2 (Accelerated) -> exactly 4 slots/week
+                // =========================================
+
+                int requiredSlotsPerWeek = requestedClassesPerWeek;
+
+                foreach (var tutorSlot in dto.tutor_requests)
+                {
+                    var tutorSlotList =
+                        normalizedSlotsByTutor[tutorSlot.tutor_id];
+
+                    if (tutorSlotList.Count != requiredSlotsPerWeek)
+                    {
+                        return BadRequest(new
+                        {
+                            message =
+                                $"Your plan requires exactly {requiredSlotsPerWeek} slot(s) per week. " +
+                                $"You selected {tutorSlotList.Count} slot(s) for Tutor ID {tutorSlot.tutor_id}.",
+
+                            tutor_id = tutorSlot.tutor_id,
+
+                            required_slots_per_week =
+                                requiredSlotsPerWeek,
+
+                            selected_slots = tutorSlotList.Count
+                        });
+                    }
+                }
+
+                // =========================================
                 // STEP 10: VALIDATE START DATE
                 // =========================================
 
@@ -3093,6 +3291,133 @@ namespace HouseofTutorAPI.Controllers
                         message = "One or more tutors were not found.",
                         missing_tutor_ids = missingTutorIds
                     });
+                }
+
+                // =========================================
+                // STEP 11.5: VALIDATE SLOTS ARE COMMON AND FREE
+                //
+                // Every selected slot must be common to BOTH the
+                // student's schedule and the tutor's schedule,
+                // and must not collide with any accepted class
+                // of that tutor.
+                // =========================================
+
+                var studentScheduleRows = await db.StudentSchedules
+                    .Where(s => s.StudentId == student.StudentId)
+                    .ToListAsync();
+
+                var tutorScheduleRows = await db.Schedules
+                    .Where(s =>
+                        s.TutorId != null &&
+                        selectedTutorIds.Contains(s.TutorId.Value))
+                    .ToListAsync();
+
+                var acceptedClassRequests = await db.Requests
+                    .Where(r =>
+                        r.Status == "Accepted" &&
+                        r.TutorId != null &&
+                        selectedTutorIds.Contains(r.TutorId.Value))
+                    .ToListAsync();
+
+                foreach (var tutorSlot in dto.tutor_requests)
+                {
+                    var tutorScheduleRowsForTutor =
+                        tutorScheduleRows
+                            .Where(s =>
+                                s.TutorId == tutorSlot.tutor_id)
+                            .ToList();
+
+                    foreach (var slot in
+                        normalizedSlotsByTutor[tutorSlot.tutor_id])
+                    {
+                        // -------------------------------------
+                        // SLOT MUST BE IN THE STUDENT SCHEDULE
+                        // -------------------------------------
+
+                        bool commonWithStudent =
+                            studentScheduleRows.Any(s =>
+                                NormalizeDay(s.Day) ==
+                                    NormalizeDay(slot.Day) &&
+                                NormalizeTime(s.Time) ==
+                                    NormalizeTime(slot.Time));
+
+                        if (!commonWithStudent)
+                        {
+                            return BadRequest(new
+                            {
+                                message =
+                                    "Slot is not in your own schedule " +
+                                    $"(Tutor ID {tutorSlot.tutor_id}): " +
+                                    $"{slot.Day} {slot.Time}."
+                            });
+                        }
+
+                        // -----------------------------------
+                        // SLOT MUST BE IN THE TUTOR SCHEDULE
+                        // -----------------------------------
+
+                        bool commonWithTutor =
+                            tutorScheduleRowsForTutor.Any(s =>
+                                NormalizeDay(s.Day) ==
+                                    NormalizeDay(slot.Day) &&
+                                NormalizeTime(s.Time) ==
+                                    NormalizeTime(slot.Time));
+
+                        if (!commonWithTutor)
+                        {
+                            return BadRequest(new
+                            {
+                                message =
+                                    "Slot is not in the tutor's schedule " +
+                                    $"(Tutor ID {tutorSlot.tutor_id}): " +
+                                    $"{slot.Day} {slot.Time}."
+                            });
+                        }
+
+                        // -------------------------------------
+                        // SLOT MUST NOT HIT AN ACCEPTED CLASS
+                        // -------------------------------------
+
+                        bool blockedByAcceptedClass =
+                            acceptedClassRequests.Any(r =>
+                                r.TutorId == tutorSlot.tutor_id &&
+                                NormalizeDay(r.Day) ==
+                                    NormalizeDay(slot.Day) &&
+                                (
+                                    (
+                                        TryParseTimeRange(
+                                            r.Time,
+                                            out TimeSpan bookedStart,
+                                            out TimeSpan bookedEnd) &&
+                                        TryParseTimeRange(
+                                            slot.Time,
+                                            out TimeSpan slotStart,
+                                            out TimeSpan slotEnd) &&
+                                        slotStart < bookedEnd &&
+                                        bookedStart < slotEnd
+                                    )
+                                    ||
+                                    (
+                                        !TryParseTimeRange(
+                                            r.Time,
+                                            out _,
+                                            out _) &&
+                                        NormalizeTime(r.Time) ==
+                                            NormalizeTime(slot.Time)
+                                    )
+                                ));
+
+                        if (blockedByAcceptedClass)
+                        {
+                            return BadRequest(new
+                            {
+                                message =
+                                    "Slot overlaps an accepted class of this tutor " +
+                                    $"(Tutor ID {tutorSlot.tutor_id}): " +
+                                    $"{slot.Day} {slot.Time}."
+                            });
+                        }
+                    }
                 }
 
                 // =========================================
@@ -3188,12 +3513,17 @@ namespace HouseofTutorAPI.Controllers
                     // FIND FIRST CLASS DATE FOR THIS TUTOR
                     // =====================================
 
-                    // Each tutor can have a different day.
-                    // ClassDate must match that tutor's selected day.
+                    // Each tutor can have different weekly slots.
+                    // The first selected slot is the primary slot
+                    // and is kept on Request.Day/Time for backward
+                    // compatibility with existing screens.
+
+                    var tutorSelectedSlots =
+                        normalizedSlotsByTutor[tutorSlot.tutor_id];
 
                     DayOfWeek selectedDay =
                         Enum.Parse<DayOfWeek>(
-                            tutorSlot.day,
+                            tutorSelectedSlots[0].Day,
                             true);
 
                     int daysToAdd =
@@ -3217,7 +3547,8 @@ namespace HouseofTutorAPI.Controllers
 
                         // IMPORTANT:
                         // Each tutor gets their own time.
-                        Time = tutorSlot.time,
+                        // Primary slot = first selected slot.
+                        Time = tutorSelectedSlots[0].Time,
 
                         RequestDate = now,
 
@@ -3229,7 +3560,8 @@ namespace HouseofTutorAPI.Controllers
                         ClassDate = tutorClassDate,
 
                         // Individual tutor day
-                        Day = tutorSlot.day,
+                        // (primary slot = first selected slot)
+                        Day = tutorSelectedSlots[0].Day,
 
                         RequestType = "Normal",
 
@@ -3267,6 +3599,50 @@ namespace HouseofTutorAPI.Controllers
                 }
 
                 db.Requests.AddRange(requests);
+
+                await db.SaveChangesAsync();
+
+                // =========================================
+                // STEP 15.1: STORE ALL SELECTED WEEKLY SLOTS
+                //
+                // Request_Slot keeps every weekly slot the
+                // student selected for the tutor (1, 2 or 4
+                // slots according to the enrolled plan).
+                // The tutor acceptance flow uses these slots
+                // as the final weekly class schedule.
+                // =========================================
+
+                var requestSlotRows = new List<RequestSlot>();
+
+                foreach (var tutorRequest in requests)
+                {
+                    foreach (var slot in
+                        normalizedSlotsByTutor[
+                            tutorRequest.TutorId!.Value])
+                    {
+                        TryParseTimeRange(
+                            slot.Time,
+                            out TimeSpan slotStartTime,
+                            out TimeSpan slotEndTime);
+
+                        requestSlotRows.Add(new RequestSlot
+                        {
+                            RequestId = tutorRequest.RequestId,
+
+                            Day = slot.Day,
+
+                            StartTime =
+                                TimeOnly.FromTimeSpan(slotStartTime),
+
+                            EndTime =
+                                TimeOnly.FromTimeSpan(slotEndTime),
+
+                            CreatedDate = DateTime.Now
+                        });
+                    }
+                }
+
+                db.RequestSlots.AddRange(requestSlotRows);
 
                 await db.SaveChangesAsync();
 
@@ -3315,6 +3691,9 @@ namespace HouseofTutorAPI.Controllers
 
                     plan_type = planType,
 
+                    required_slots_per_week =
+                        requiredSlotsPerWeek,
+
                     original_duration_weeks = originalWeeks,
 
                     original_classes_per_week =
@@ -3338,6 +3717,7 @@ namespace HouseofTutorAPI.Controllers
 
                         tutor_sequence = r.TutorSequence,
 
+                        // Primary slot (first selected slot)
                         day = r.Day,
 
                         time = r.Time,
@@ -3346,7 +3726,19 @@ namespace HouseofTutorAPI.Controllers
 
                         status = r.Status,
 
-                        response_deadline = r.ResponseDeadline
+                        response_deadline = r.ResponseDeadline,
+
+                        // ALL weekly slots selected by the
+                        // student for this tutor
+                        slots = normalizedSlotsByTutor[
+                                r.TutorId!.Value]
+                            .Select(s => new
+                            {
+                                day = s.Day,
+
+                                time = s.Time
+                            })
+                            .ToList()
                     }).ToList()
                 });
             }
@@ -3525,7 +3917,7 @@ namespace HouseofTutorAPI.Controllers
         // ============================================================
 
         [HttpGet("available-slots/{requestId}/{requestType}")]
-        public async Task<IActionResult> GetAvailableRescheduleSlots(int requestId,string requestType)
+        public async Task<IActionResult> GetAvailableRescheduleSlots(int requestId, string requestType)
         {
             try
             {
@@ -6867,7 +7259,7 @@ namespace HouseofTutorAPI.Controllers
         //}
         // GET: /api/Student/eligible-group-students?tutorId=1&courseId=1&studyGroupId=1
         [HttpGet("eligible-group-students")]
-        public async Task<IActionResult> GetEligibleGroupStudents( [FromQuery] int tutorId, [FromQuery] int courseId, [FromQuery] int studyGroupId)
+        public async Task<IActionResult> GetEligibleGroupStudents([FromQuery] int tutorId, [FromQuery] int courseId, [FromQuery] int studyGroupId)
         {
             var userIdClaim = User.FindFirst(
                 System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
@@ -7904,7 +8296,7 @@ namespace HouseofTutorAPI.Controllers
             };
         }
 
-        private bool TryParseTimeRange(string timeRange,out TimeSpan startTime,out TimeSpan endTime)
+        private bool TryParseTimeRange(string timeRange, out TimeSpan startTime, out TimeSpan endTime)
         {
             startTime = TimeSpan.Zero;
             endTime = TimeSpan.Zero;
@@ -8032,7 +8424,7 @@ namespace HouseofTutorAPI.Controllers
             return true;
         }
 
-        private bool IsTimeOverlapping(TimeSpan requestedStart,TimeSpan requestedEnd,TimeOnly bookedStart,TimeOnly bookedEnd)
+        private bool IsTimeOverlapping(TimeSpan requestedStart, TimeSpan requestedEnd, TimeOnly bookedStart, TimeOnly bookedEnd)
         {
             TimeSpan bookedStartTime = bookedStart.ToTimeSpan();
             TimeSpan bookedEndTime = bookedEnd.ToTimeSpan();
@@ -8264,6 +8656,22 @@ namespace HouseofTutorAPI.Controllers
         public string day { get; set; }
 
         public string time { get; set; }
+
+        // ALL weekly slots the student selected for this
+        // tutor (exactly 1, 2 or 4 according to the
+        // enrolled course plan). When omitted, the single
+        // day/time pair above is used as the only slot.
+        public List<CreateRequestSlotDto>? slots { get; set; }
+    }
+
+    // One weekly slot (day + time range) selected by
+    // the student, e.g. day: "Monday",
+    // time: "4:00-5:00 pm"
+    public class CreateRequestSlotDto
+    {
+        public string day { get; set; }
+
+        public string time { get; set; }
     }
 
     public class StudentSaveScheduleDto
@@ -8421,6 +8829,15 @@ namespace HouseofTutorAPI.Controllers
         public string Response { get; set; }
     }
 }
+
+
+
+
+
+
+
+
+
 
 
 

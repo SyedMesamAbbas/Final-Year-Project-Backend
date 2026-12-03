@@ -1122,14 +1122,28 @@ public partial class HouseofTutorContext : DbContext
 
             entity.HasKey(e => e.RequestSlotId);
 
+            entity.Property(e => e.RequestSlotId)
+                .HasColumnName("request_slot_id");
+
+            entity.Property(e => e.RequestId)
+                .HasColumnName("request_id");
+
+            entity.Property(e => e.Day)
+                .HasMaxLength(20)
+                .IsUnicode(false)
+                .HasColumnName("day");
+
             entity.Property(e => e.StartTime)
-                .HasColumnType("time");
+                .HasColumnType("time")
+                .HasColumnName("start_time");
 
             entity.Property(e => e.EndTime)
-                .HasColumnType("time");
+                .HasColumnType("time")
+                .HasColumnName("end_time");
 
             entity.Property(e => e.CreatedDate)
-                .HasDefaultValueSql("(GETDATE())");
+                .HasDefaultValueSql("(GETDATE())")
+                .HasColumnName("created_date");
 
             entity.HasOne(e => e.Request)
                 .WithMany()
