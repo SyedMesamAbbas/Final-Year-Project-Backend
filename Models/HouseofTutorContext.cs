@@ -1115,7 +1115,27 @@ public partial class HouseofTutorContext : DbContext
                 .IsUnicode(false)
                 .HasColumnName("role");
         });
-        
+
+        modelBuilder.Entity<RequestSlot>(entity =>
+        {
+            entity.ToTable("Request_Slot");
+
+            entity.HasKey(e => e.RequestSlotId);
+
+            entity.Property(e => e.StartTime)
+                .HasColumnType("time");
+
+            entity.Property(e => e.EndTime)
+                .HasColumnType("time");
+
+            entity.Property(e => e.CreatedDate)
+                .HasDefaultValueSql("(GETDATE())");
+
+            entity.HasOne(e => e.Request)
+                .WithMany()
+                .HasForeignKey(e => e.RequestId);
+        });
+
         modelBuilder.Entity<TutorCourseProgrammingLanguage>(entity =>
         {
             entity.ToTable("Tutor_Course_Programming_Language");

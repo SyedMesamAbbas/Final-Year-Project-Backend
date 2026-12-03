@@ -14,5 +14,6 @@
 
         public DateTime? CreatedDate { get; set; }
 
+        public virtual Request? Request { get; set; }
     }
 }
