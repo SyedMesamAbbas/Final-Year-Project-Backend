@@ -739,9 +739,15 @@ Select * from LT_Room_Schedule
 Select * from Student_Friend
 Select * from Study_Group_Invitation
 
+Select * from Request where course_id=3 and tutor_id=1018 and student_id=1034
+update Request set class_date='2026-12-04' where course_id=3 and tutor_id=1018 and student_id=1034
+Select * from Request where request_id=5326
+Select * from Request where request_id=5236
+Select * from Request where tutor_id=1018 and course_id=1
 Select * from Student_Schedule where student_id=1034
 Select * from Schedule where tutor_id=1018
 
+Update Request set class_date='2026-12-04' where request_id=5236
 Update Tutor_Course set is_completed=0 where course_id=1
 Update Request set class_date='2026-11-29' where request_id=3028
 Update Request set class_date='2026-11-29' where request_id=5216
